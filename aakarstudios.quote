@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aakar Studios — Quotation Generator</title>
+
+    <!-- Tailwind (CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- React 18 (UMD) & Babel for JSX in the browser -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+      @media print {
+        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; background: #f9f9f7 !important; }
+        .print\:hidden { display: none !important; }
+        .bg-white { background: #fdfdfc !important; }
+        .bg-gradient-to-tr { background: linear-gradient(to top right, #f0f0f0, #fdfdfc) !important; }
+        .watermark { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0.07; pointer-events: none; z-index: 0; }
+      }
+    </style>
+  </head>
+  <body class="min-h-screen bg-gradient-to-br from-neutral-100 via-white to-neutral-200 text-neutral-900">
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const { useMemo, useState, useRef, useEffect } = React;
+
+      function inr(n) {
+        if (isNaN(n) || n === null) return "₹0";
+        return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n));
+      }
+      function num(n) { const v = parseFloat(n); return isNaN(v) ? 0 : v; }
+
+      const defaultItems = [ { description: "Design & Conceptualization", unit: "lot", quantity: 1, rate: 25000 } ];
+      const defaultState = {
+        company: { name: "Aakar Studios", tagline: "Turnkey Interior Solutions", address: "Bengaluru, India", phone: "+91 79895 00507", email: "aakarstudios6@gmail.com", gstin: "", logoDataUrl: "" },
+        quotation: { date: new Date().toISOString().slice(0,10), number: `AS-${new Date().getFullYear()}-${String(Date.now()).slice(-5)}` },
+        client: { name: "", phone: "", email: "", address: "" },
+        project: { title: "Interior Design & Execution", siteAddress: "", city: "", pin: "" },
+        items: defaultItems,
+        discountPercent: 0, gstPercent: 18, roundOff: 0,
+        notes: "Thank you for the opportunity. Prices are indicative and subject to final material selection.",
+        terms: `Payment Terms:\n• 10% Signup\n• 15% Post design finalisation (without colour)\n• 35% After material selection, before moving to production\n• 40% Before dispatch\n\nValidity: 15 days from date of issue.\nGST: As applicable.\nDelivery/Timelines: As per final BOQ & scope.`,
+      };
+
+      function App() {
+        const [data, setData] = useState(defaultState);
+        const fileInputRef = useRef(null);
+        const logoInputRef = useRef(null);
+
+        const amounts = useMemo(() => {
+          const subtotal = data.items.reduce((s, it) => s + num(it.quantity) * num(it.rate), 0);
+          const discount = subtotal * (num(data.discountPercent) / 100);
+          const afterDiscount = Math.max(subtotal - discount, 0);
+          const gst = afterDiscount * (num(data.gstPercent) / 100);
+          const gross = afterDiscount + gst;
+          const grand = Math.round((gross + num(data.roundOff)) * 100) / 100;
+          return { subtotal, discount, afterDiscount, gst, gross, grand };
+        }, [data]);
+
+        const milestones = useMemo(() => {
+          const t = amounts.grand;
+          return [
+            { label: "Signup (10%)", pct: 10, amount: t * 0.10 },
+            { label: "Post design finalisation (15%)", pct: 15, amount: t * 0.15 },
+            { label: "Before production (35%)", pct: 35, amount: t * 0.35 },
+            { label: "Before dispatch (40%)", pct: 40, amount: t * 0.40 },
+          ];
+        }, [amounts.grand]);
+
+        function update(path, value) {
+          setData(prev => {
+            const clone = structuredClone(prev);
+            let ref = clone; for (let i = 0; i < path.length - 1; i++) ref = ref[path[i]];
+            ref[path[path.length - 1]] = value; return clone;
+          });
+        }
+        function updateItem(idx, key, value) { setData(prev => ({ ...prev, items: prev.items.map((it,i)=> i===idx?{...it,[key]:value}:it) })); }
+        function addItem() { setData(prev => ({ ...prev, items: [...prev.items, { description: "", unit: "", quantity: 1, rate: 0 }] })); }
+        function removeItem(i) { setData(prev => ({ ...prev, items: prev.items.filter((_, idx) => idx !== i) })); }
+        function handleSaveJSON() {
+          const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+          const url = URL.createObjectURL(blob); const a = document.createElement("a");
+          a.href = url; a.download = `${data.quotation.number.replaceAll("/", "-")}.json`; a.click(); URL.revokeObjectURL(url);
+        }
+        function handleLoadJSON(e) {
+          const file = e.target.files?.[0]; if (!file) return; const reader = new FileReader();
+          reader.onload = () => { try { setData(JSON.parse(reader.result)); } catch { alert("Invalid JSON"); } };
+          reader.readAsText(file);
+        }
+        function handleLogoUpload(e) {
+          const file = e.target.files?.[0]; if (!file) return; const reader = new FileReader();
+          reader.onload = () => update(["company","logoDataUrl"], reader.result); reader.readAsDataURL(file);
+        }
+        function handlePrint() { window.print(); }
+
+        useEffect(() => { try { localStorage.setItem("aakar_quote_draft", JSON.stringify(data)); } catch {} }, [data]);
+        useEffect(() => { try { const saved = localStorage.getItem("aakar_quote_draft"); if (saved) setData(JSON.parse(saved)); } catch {} }, []);
+
+        return (
+          <div className="relative">
+            {/* Print-only watermark (centered & subtle) */}
+            {data.company.logoDataUrl && (
+              <div className="hidden print:flex watermark">
+                <img src={data.company.logoDataUrl} alt="Watermark" className="max-w-[70%] max-h-[70%] object-contain" />
+              </div>
+            )}
+
+            <div className="relative z-10 max-w-6xl mx-auto p-4 sm:p-6">
+              {/* Header */}
+              <header className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6 print:hidden">
+                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Aakar Studios — Quotation Generator</h1>
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={handleSaveJSON} className="px-3 py-2 rounded-2xl bg-white shadow hover:shadow-md border">Save JSON</button>
+                  <label className="px-3 py-2 rounded-2xl bg-white shadow hover:shadow-md border cursor-pointer">Load JSON
+                    <input ref={fileInputRef} type="file" accept="application/json" className="hidden" onChange={handleLoadJSON} />
+                  </label>
+                  <button onClick={handlePrint} className="px-3 py-2 rounded-2xl bg-black text-white shadow hover:opacity-90">Print / Save PDF</button>
+                </div>
+              </header>
+
+              {/* Company & Quote Card */}
+              <div className="bg-gradient-to-tr from-gray-50 to-gray-100 rounded-2xl shadow-lg border p-4 sm:p-6 mb-6">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <div className="md:col-span-2 flex gap-4">
+                    <div className="w-28 h-28 shrink-0 border rounded-xl flex items-center justify-center overflow-hidden bg-white shadow">
+                      {data.company.logoDataUrl ? (
+                        <img src={data.company.logoDataUrl} alt="Logo" className="w-full h-full object-contain" />
+                      ) : (
+                        <span className="text-xs text-neutral-500 px-2 text-center">Upload Logo</span>
+                      )}
+                    </div>
+                    <div className="flex-1">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <input value={data.company.name} onChange={e=>update(["company","name"], e.target.value)} className="text-xl font-semibold w-full border-b outline-none bg-transparent" />
+                      </div>
+                      <input value={data.company.tagline} onChange={e=>update(["company","tagline"], e.target.value)} className="w-full text-sm text-neutral-600 border-b outline-none mt-1 bg-transparent" />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                        <input value={data.company.address} onChange={e=>update(["company","address"], e.target.value)} className="border rounded-lg px-3 py-2 bg-white" placeholder="Company Address" />
+                        <input value={data.company.phone} onChange={e=>update(["company","phone"], e.target.value)} className="border rounded-lg px-3 py-2 bg-white" placeholder="Phone" />
+                        <input value={data.company.email} onChange={e=>update(["company","email"], e.target.value)} className="border rounded-lg px-3 py-2 bg-white" placeholder="Email" />
+                        <input value={data.company.gstin} onChange={e=>update(["company","gstin"], e.target.value)} className="border rounded-lg px-3 py-2 bg-white" placeholder="GSTIN (optional)" />
+                      </div>
+                      <div className="mt-2">
+                        <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
+                          <span className="px-3 py-1.5 rounded-lg border shadow-sm bg-neutral-50 hover:bg-neutral-100">Upload Logo</span>
+                          <input ref={logoInputRef} type="file" accept="image/*" className="hidden" onChange={handleLogoUpload} />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="md:col-span-1">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="col-span-2 text-sm text-neutral-500">Quotation Details</div>
+                      <label className="text-sm text-neutral-600">Date
+                        <input type="date" value={data.quotation.date} onChange={e=>update(["quotation","date"], e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1 bg-white" />
+                      </label>
+                      <label className="text-sm text-neutral-600">Quote No.
+                        <input value={data.quotation.number} onChange={e=>update(["quotation","number"], e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1 bg-white" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Client & Project */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                <div className="bg-white rounded-2xl shadow-sm border p-4 sm:p-6">
+                  <h2 className="font-semibold mb-3">Client Details</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input placeholder="Client Name" value={data.client.name} onChange={e=>update(["client","name"], e.target.value)} className="border rounded-lg px-3 py-2" />
+                    <input placeholder="Phone" value={data.client.phone} onChange={e=>update(["client","phone"], e.target.value)} className="border rounded-lg px-3 py-2" />
+                    <input placeholder="Email" value={data.client.email} onChange={e=>update(["client","email"], e.target.value)} className="border rounded-lg px-3 py-2" />
+                    <input placeholder="Address" value={data.client.address} onChange={e=>update(["client","address"], e.target.value)} className="border rounded-lg px-3 py-2 sm:col-span-2" />
+                  </div>
+                </div>
+                <div className="bg-white rounded-2xl shadow-sm border p-4 sm:p-6">
+                  <h2 className="font-semibold mb-3">Project Details</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input placeholder="Project Title" value={data.project.title} onChange={e=>update(["project","title"], e.target.value)} className="border rounded-lg px-3 py-2 sm:col-span-2" />
+                    <input placeholder="Site Address" value={data.project.siteAddress} onChange={e=>update(["project","siteAddress"], e.target.value)} className="border rounded-lg px-3 py-2 sm:col-span-2" />
+                    <input placeholder="City" value={data.project.city} onChange={e=>update(["project","city"], e.target.value)} className="border rounded-lg px-3 py-2" />
+                    <input placeholder="PIN" value={data.project.pin} onChange={e=>update(["project","pin"], e.target.value)} className="border rounded-lg px-3 py-2" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Items */}
+              <div className="bg-white rounded-2xl shadow-sm border p-4 sm:p-6 mb-6">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="font-semibold">Bill of Quantities</h2>
+                  <button onClick={addItem} className="px-3 py-2 rounded-xl bg-neutral-900 text-white">Add Item</button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-left border-b bg-neutral-50">
+                        <th className="p-2">#</th>
+                        <th className="p-2">Description</th>
+                        <th className="p-2">Unit</th>
+                        <th className="p-2 text-right">Qty</th>
+                        <th className="p-2 text-right">Rate (₹)</th>
+                        <th className="p-2 text-right">Amount</th>
+                        <th className="p-2 print:hidden"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.items.map((it, i) => {
+                        const amount = num(it.quantity) * num(it.rate);
+                        return (
+                          <tr key={i} className="border-b last:border-0">
+                            <td className="p-2 align-top text-neutral-500">{i+1}</td>
+                            <td className="p-2 align-top">
+                              <textarea value={it.description} onChange={e=>updateItem(i, "description", e.target.value)} className="w-full border rounded-lg px-3 py-2 min-h-[44px]" placeholder="Description (e.g., Modular kitchen – laminate finish, 18mm ply)"></textarea>
+                            </td>
+                            <td className="p-2 align-top">
+                              <input value={it.unit} onChange={e=>updateItem(i, "unit", e.target.value)} className="w-full border rounded-lg px-3 py-2" placeholder="sqft / rft / nos / lot" />
+                            </td>
+                            <td className="p-2 align-top text-right">
+                              <input type="number" step="0.01" value={it.quantity} onChange={e=>updateItem(i, "quantity", e.target.value)} className="w-28 border rounded-lg px-3 py-2 text-right" />
+                            </td>
+                            <td className="p-2 align-top text-right">
+                              <input type="number" step="0.01" value={it.rate} onChange={e=>updateItem(i, "rate", e.target.value)} className="w-28 border rounded-lg px-3 py-2 text-right" />
+                            </td>
+                            <td className="p-2 align-top text-right font-medium">{inr(amount)}</td>
+                            <td className="p-2 align-top print:hidden">
+                              <button onClick={()=>removeItem(i)} className="px-2 py-1 rounded-lg border text-red-600">Remove</button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Totals + Side panel */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <label className="text-sm text-neutral-600">Discount %
+                        <input type="number" step="0.01" value={data.discountPercent} onChange={e=>update(["discountPercent"], e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1" />
+                      </label>
+                      <label className="text-sm text-neutral-600">GST %
+                        <input type="number" step="0.01" value={data.gstPercent} onChange={e=>update(["gstPercent"], e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1" />
+                      </label>
+                      <label className="text-sm text-neutral-600">Round off (±)
+                        <input type="number" step="0.01" value={data.roundOff} onChange={e=>update(["roundOff"], e.target.value)} className="w-full border rounded-lg px-3 py-2 mt-1" />
+                      </label>
+                    </div>
+
+                    <div className="mt-6">
+                      <h3 className="font-semibold mb-2">Notes</h3>
+                      <textarea value={data.notes} onChange={e=>update(["notes"], e.target.value)} className="w-full border rounded-lg px-3 py-2 min-h-[80px]"></textarea>
+                    </div>
+
+                    <div className="mt-4">
+                      <h3 className="font-semibold mb-2">Terms</h3>
+                      <textarea value={data.terms} onChange={e=>update(["terms"], e.target.value)} className="w-full border rounded-lg px-3 py-2 min-h-[120px]"></textarea>
+                    </div>
+                  </div>
+
+                  <div className="md:pl-10">
+                    <div className="bg-gradient-to-tr from-gray-100 to-gray-50 rounded-xl border p-4 shadow-sm">
+                      <div className="flex justify-between py-1"><span>Subtotal</span><span>{inr(amounts.subtotal)}</span></div>
+                      <div className="flex justify-between py-1"><span>Discount ({num(data.discountPercent)}%)</span><span>- {inr(amounts.discount)}</span></div>
+                      <div className="flex justify-between py-1"><span>Taxable Value</span><span>{inr(amounts.afterDiscount)}</span></div>
+                      <div className="flex justify-between py-1"><span>GST ({num(data.gstPercent)}%)</span><span>{inr(amounts.gst)}</span></div>
+                      <div className="flex justify-between py-1"><span>Round Off</span><span>{inr(num(data.roundOff))}</span></div>
+                      <div className="h-px bg-neutral-200 my-2" />
+                      <div className="flex justify-between py-1 text-lg font-semibold"><span>Grand Total</span><span>{inr(amounts.grand)}</span></div>
+                    </div>
+
+                    <div className="mt-4 bg-gradient-to-tr from-gray-100 to-gray-50 rounded-xl border p-4 shadow-sm">
+                      <h3 className="font-semibold mb-2">Payment Milestones</h3>
+                      <ul className="space-y-1">
+                        {milestones.map((m, i) => (
+                          <li key={i} className="flex justify-between text-sm">
+                            <span>{m.label}</span>
+                            <span>{inr(m.amount)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Printable Preview */}
+              <div className="bg-white rounded-2xl shadow-sm border p-4 sm:p-6 mb-24">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-semibold">Printable Preview</h2>
+                  <button onClick={handlePrint} className="px-3 py-2 rounded-xl bg-neutral-900 text-white print:hidden">Print / Save PDF</button>
+                </div>
+                <div className="mt-4 border rounded-xl p-6">
+                  <div className="flex items-start justify-between gap-6">
+                    <div className="flex items-start gap-4">
+                      {data.company.logoDataUrl && (
+                        <img src={data.company.logoDataUrl} alt="Logo" className="w-16 h-16 object-contain" />
+                      )}
+                      <div>
+                        <div className="text-xl font-semibold">{data.company.name}</div>
+                        <div className="text-sm text-neutral-600">{data.company.tagline}</div>
+                        <div className="text-sm text-neutral-700 mt-1 whitespace-pre-line">{data.company.address}</div>
+                        <div className="text-sm text-neutral-700">{data.company.phone} • {data.company.email}</div>
+                        {data.company.gstin && <div className="text-sm text-neutral-700">GSTIN: {data.company.gstin}</div>}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-2xl font-semibold">QUOTATION</div>
+                      <div className="text-sm text-neutral-600">Date: {data.quotation.date}</div>
+                      <div className="text-sm text-neutral-600">Quote No.: {data.quotation.number}</div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-6 mt-6">
+                    <div>
+                      <div className="font-semibold">Bill To</div>
+                      <div className="text-sm mt-1 whitespace-pre-line">{data.client.name}\n{data.client.address}\n{data.client.phone} {data.client.email ? `• ${data.client.email}` : ""}</div>
+                    </div>
+                    <div>
+                      <div className="font-semibold">Project</div>
+                      <div className="text-sm mt-1 whitespace-pre-line">{data.project.title}\n{data.project.siteAddress}\n{data.project.city} {data.project.pin}</div>
+                    </div>
+                  </div>
+
+                  <table className="w-full text-sm mt-6">
+                    <thead>
+                      <tr className="text-left border-b">
+                        <th className="py-2">#</th>
+                        <th className="py-2">Description</th>
+                        <th className="py-2">Unit</th>
+                        <th className="py-2 text-right">Qty</th>
+                        <th className="py-2 text-right">Rate</th>
+                        <th className="py-2 text-right">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.items.map((it, i) => (
+                        <tr key={i} className="border-b last:border-0 align-top">
+                          <td className="py-2">{i+1}</td>
+                          <td className="py-2 whitespace-pre-line">{it.description}</td>
+                          <td className="py-2">{it.unit}</td>
+                          <td className="py-2 text-right">{num(it.quantity)}</td>
+                          <td className="py-2 text-right">{inr(num(it.rate))}</td>
+                          <td className="py-2 text-right">{inr(num(it.quantity)*num(it.rate))}</td>
+                        </tr>
+                      )))}
+                    </tbody>
+                  </table>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
+                    <div>
+                      <div className="font-semibold mb-1">Notes</div>
+                      <div className="text-sm whitespace-pre-line">{data.notes}</div>
+                      <div className="font-semibold mt-4 mb-1">Terms</div>
+                      <div className="text-sm whitespace-pre-line">{data.terms}</div>
+                    </div>
+                    <div className="md:pl-6">
+                      <div className="bg-neutral-50 rounded-xl border p-4">
+                        <div className="flex justify-between py-1"><span>Subtotal</span><span>{inr(amounts.subtotal)}</span></div>
+                        <div className="flex justify-between py-1"><span>Discount ({num(data.discountPercent)}%)</span><span>- {inr(amounts.discount)}</span></div>
+                        <div className="flex justify-between py-1"><span>Taxable Value</span><span>{inr(amounts.afterDiscount)}</span></div>
+                        <div className="flex justify-between py-1"><span>GST ({num(data.gstPercent)}%)</span><span>{inr(amounts.gst)}</span></div>
+                        <div className="flex justify-between py-1"><span>Round Off</span><span>{inr(num(data.roundOff))}</span></div>
+                        <div className="h-px bg-neutral-200 my-2" />
+                        <div className="flex justify-between py-1 text-lg font-semibold"><span>Grand Total</span><span>{inr(amounts.grand)}</span></div>
+                      </div>
+
+                      <div className="mt-4">
+                        <div className="font-semibold mb-1">Payment Milestones</div>
+                        <table className="w-full text-sm">
+                          <tbody>
+                            {milestones.map((m,i)=> (
+                              <tr key={i}>
+                                <td className="py-1">{m.label}</td>
+                                <td className="py-1 text-right">{inr(m.amount)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-10 flex justify-between items-end">
+                    <div className="text-sm text-neutral-600">This is a computer-generated quotation and does not require a signature.</div>
+                    <div className="text-right">
+                      <div className="font-semibold">For {data.company.name}</div>
+                      <div className="h-12" />
+                      <div className="text-sm">Authorised Signatory</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+  </body>
+</html>
